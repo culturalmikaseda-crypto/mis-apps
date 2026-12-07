@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#3b82f6">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Calendario">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="Calendario personal con notas, guion y gastos, guardados solo en este iPhone">
+<link rel="manifest" href="calendario-manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Calendario Personal · Gastos</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg: #0f1419; --surface: #1a2332; --surface2: #243044; --border: #2d3d52;
+  --text: #e8eef6; --text-dim: #8b9bb4; --accent: #3b82f6; --success: #10b981;
+  --danger: #ef4444; --warning: #f59e0b; --hormiga: #f97316; --radius: 12px;
+}
+[data-theme="light"] {
+  --bg: #f8fafc; --surface: #ffffff; --surface2: #f1f5f9; --border: #e2e8f0;
+  --text: #0f172a; --text-dim: #64748b;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 12px; transition: background .2s, color .2s; }
+.app { max-width: 1400px; margin: 0 auto; }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px; }
+h1 { font-size: 1.4rem; }
+.nav-btns { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+button { background: var(--surface2); color: var(--text); border: 1px solid var(--border); padding: 10px 16px; border-radius: 10px; cursor: pointer; min-height: 44px; }
+button:hover { background: var(--accent); color: white; border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+.btn-primary { background: var(--accent); color: white; border-color: var(--accent); }
+.layout { display: grid; grid-template-columns: 1fr 420px; gap: 16px; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+.weekdays, .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.weekdays { text-align: center; font-size: 0.7rem; color: var(--text-dim); margin-bottom: 6px; }
+.day { aspect-ratio: 1; background: var(--surface2); border-radius: 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; position: relative; min-height: 44px; }
+.day.other { opacity: .45; }
+.day.today { border: 2px solid var(--accent); }
+.day.selected { background: var(--accent); color: white; }
+.day.has-data::after { content: ""; position: absolute; bottom: 3px; width: 5px; height: 5px; background: var(--success); border-radius: 50%; }
+.tabs { display: flex; gap: 4px; margin-bottom: 12px; background: var(--bg); padding: 4px; border-radius: 10px; overflow-x: auto; }
+.tab { flex: 1; text-align: center; padding: 8px; border-radius: 8px; cursor: pointer; font-size: 0.8rem; white-space: nowrap; }
+.tab.active { background: var(--accent); color: white; }
+.panel { display: none; }
+.panel.active { display: block; }
+textarea, input, select { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 12px; border-radius: 10px; margin-bottom: 10px; font-size: 1rem; }
+textarea { min-height: 100px; }
+.expense-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--surface2); padding: 10px; border-radius: 10px; margin-bottom: 6px; }
+.expense-item.hormiga { border-left: 3px solid var(--hormiga); }
+.summary-box { background: var(--surface2); padding: 12px; border-radius: 10px; margin-bottom: 10px; }
+.big-number { font-size: 1.4rem; font-weight: 700; color: var(--success); }
+.chart-container { margin-top: 12px; height: 220px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>📅 Calendario Personal</h1>
+    <div class="nav-btns">
+      <button id="themeToggle">🌙</button>
+      <button id="prevMonth">←</button>
+      <span id="monthTitle"></span>
+      <button id="nextMonth">→</button>
+      <button id="todayBtn">Hoy</button>
+    </div>
+  </header>
+  <p style="margin:-6px 0 14px;color:var(--text-dim);font-size:.9rem">Los datos se guardan solo en este iPhone y no se sincronizan con otros dispositivos. Puedes exportar tus gastos desde «Resumen».</p>
+
+  <div class="layout">
+    <div class="card">
+      <div class="weekdays"><div>Lun</div><div>Mar</div><div>Mié</div><div>Jue</div><div>Vie</div><div>Sáb</div><div>Dom</div></div>
+      <div class="days" id="days"></div>
+    </div>
+
+    <div class="card">
+      <div id="dayTitle"></div>
+      <div class="tabs">
+        <div class="tab active" data-tab="notes">Notas</div>
+        <div class="tab" data-tab="guion">Guion</div>
+        <div class="tab" data-tab="gastos">Gastos</div>
+        <div class="tab" data-tab="resumen">Resumen</div>
+      </div>
+
+      <div class="panel active" id="panel-notes">
+        <textarea id="notesArea" placeholder="Notas del día..."></textarea>
+        <button class="btn-primary" id="saveNotes">Guardar</button>
+      </div>
+      <div class="panel" id="panel-guion">
+        <textarea id="guionArea" placeholder="Guion del día..."></textarea>
+        <button class="btn-primary" id="saveGuion">Guardar</button>
+      </div>
+      <div class="panel" id="panel-gastos">
+        <input id="expDesc" placeholder="Descripción">
+        <input id="expAmount" type="number" step="0.01" placeholder="Cantidad €">
+        <select id="expCat">
+          <option>Combustible</option><option>Compras</option><option>Tabaco</option><option>Café</option>
+          <option>Comida</option><option>Transporte</option><option>Hogar</option><option>Ocio</option>
+          <option>Salud</option><option>Ropa</option><option>Gastos hormiga</option><option>Otros</option>
+        </select>
+        <button class="btn-primary" id="addExpense" style="width:100%">Añadir gasto</button>
+        <div id="expenseList"></div>
+      </div>
+      <div class="panel" id="panel-resumen">
+        <div class="summary-box"><h3>Semana</h3><div class="big-number" id="sumWeek"></div></div>
+        <div class="summary-box"><h3>Mes</h3><div class="big-number" id="sumMonth"></div></div>
+        <div class="summary-box"><h3>Año</h3><div class="big-number" id="sumYear"></div></div>
+        <div class="summary-box"><h3>Gastos hormiga (mes)</h3><div class="big-number" id="sumHormiga" style="color:var(--hormiga)"></div></div>
+        <div class="chart-container"><canvas id="categoryChart"></canvas></div>
+        <button id="exportCsv" style="margin-top:10px; width:100%">Exportar CSV</button>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'calendarioPersonal_v3';
+let data = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+let currentDate = new Date();
+let selectedDate = null;
+let chart = null;
+const HORMIGA = ['Tabaco', 'Café', 'Gastos hormiga'];
+
+// ---------- Utilidades ----------
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+// Fecha local en formato YYYY-MM-DD (toISOString usaba UTC y desplazaba el día en Madrid)
+function iso(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function getDay(d) { const k = iso(d); if (!data[k]) data[k] = { notes: '', guion: '', expenses: [] }; return data[k]; }
+function money(n) { return n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' }); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+function weekRange(d) {
+  const x = new Date(d); const day = x.getDay() || 7; x.setDate(x.getDate() - day + 1);
+  const s = new Date(x), e = new Date(x); e.setDate(e.getDate() + 6); return { s, e };
+}
+function sumRange(start, end, filter = null) {
+  let t = 0; const a = iso(start), b = iso(end);
+  for (const k in data) if (k >= a && k <= b) (data[k].expenses || []).forEach(ex => { if (!filter || filter(ex)) t += +ex.amount || 0; });
+  return t;
+}
+
+// ---------- Resúmenes y gráfico ----------
+function updateSummaries() {
+  if (!selectedDate) return;
+  const w = weekRange(selectedDate);
+  const ms = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+  const me = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0);
+  const ys = new Date(selectedDate.getFullYear(), 0, 1);
+  const ye = new Date(selectedDate.getFullYear(), 11, 31);
+  document.getElementById('sumWeek').textContent = money(sumRange(w.s, w.e));
+  document.getElementById('sumMonth').textContent = money(sumRange(ms, me));
+  document.getElementById('sumYear').textContent = money(sumRange(ys, ye));
+  document.getElementById('sumHormiga').textContent = money(sumRange(ms, me, ex => HORMIGA.includes(ex.category)));
+  updateChart();
+}
+
+function updateChart() {
+  if (!selectedDate || typeof Chart === 'undefined') return;
+  const cats = {};
+  const ms = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+  const me = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0);
+  const a = iso(ms), b = iso(me);
+  for (const k in data) if (k >= a && k <= b) (data[k].expenses || []).forEach(ex => {
+    cats[ex.category] = (cats[ex.category] || 0) + (+ex.amount || 0);
+  });
+  const ctx = document.getElementById('categoryChart').getContext('2d');
+  if (chart) chart.destroy();
+  chart = new Chart(ctx, {
+    type: 'bar',
+    data: { labels: Object.keys(cats), datasets: [{ label: 'Gastos del mes', data: Object.values(cats), backgroundColor: '#3b82f6' }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+  });
+}
+
+// ---------- Calendario ----------
+function renderCalendar() {
+  const y = currentDate.getFullYear(), m = currentDate.getMonth();
+  document.getElementById('monthTitle').textContent = currentDate.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  const first = new Date(y, m, 1);
+  const start = (first.getDay() + 6) % 7;
+  const dim = new Date(y, m + 1, 0).getDate();
+  const cont = document.getElementById('days');
+  cont.innerHTML = '';
+  const prev = new Date(y, m, 0).getDate();
+  for (let i = start - 1; i >= 0; i--) cont.appendChild(makeDay(new Date(y, m - 1, prev - i), true));
+  for (let d = 1; d <= dim; d++) cont.appendChild(makeDay(new Date(y, m, d), false));
+  const rem = (7 - (cont.children.length % 7)) % 7;
+  for (let i = 1; i <= rem; i++) cont.appendChild(makeDay(new Date(y, m + 1, i), true));
+}
+function makeDay(date, other) {
+  const el = document.createElement('div');
+  el.className = 'day' + (other ? ' other' : '');
+  if (iso(date) === iso(new Date())) el.classList.add('today');
+  if (selectedDate && iso(date) === iso(selectedDate)) el.classList.add('selected');
+  const dd = data[iso(date)];
+  if (dd && (dd.notes || dd.guion || (dd.expenses && dd.expenses.length))) el.classList.add('has-data');
+  el.textContent = date.getDate();
+  el.onclick = () => select(date);
+  return el;
+}
+function select(date) {
+  selectedDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  renderCalendar();
+  const dd = getDay(selectedDate);
+  document.getElementById('dayTitle').textContent = selectedDate.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+  document.getElementById('notesArea').value = dd.notes || '';
+  document.getElementById('guionArea').value = dd.guion || '';
+  renderExpenses();
+  updateSummaries();
+}
+function renderExpenses() {
+  const list = document.getElementById('expenseList');
+  list.innerHTML = '';
+  if (!selectedDate) return;
+  (getDay(selectedDate).expenses || []).forEach((ex, i) => {
+    const d = document.createElement('div');
+    d.className = 'expense-item' + (HORMIGA.includes(ex.category) ? ' hormiga' : '');
+    d.innerHTML = `<span>${esc(ex.desc)} <small>(${esc(ex.category)})</small></span><span>${money(+ex.amount)}</span><button>✕</button>`;
+    d.querySelector('button').onclick = () => {
+      getDay(selectedDate).expenses.splice(i, 1);
+      save(); renderExpenses(); renderCalendar(); updateSummaries();
+    };
+    list.appendChild(d);
+  });
+}
+
+// ---------- Eventos de cabecera y pestañas ----------
+document.getElementById('prevMonth').onclick = () => { currentDate.setMonth(currentDate.getMonth() - 1); renderCalendar(); };
+document.getElementById('nextMonth').onclick = () => { currentDate.setMonth(currentDate.getMonth() + 1); renderCalendar(); };
+document.getElementById('todayBtn').onclick = () => { currentDate = new Date(); select(new Date()); };
+document.getElementById('themeToggle').onclick = () => {
+  const t = document.body.dataset.theme === 'light' ? '' : 'light';
+  document.body.dataset.theme = t;
+  document.getElementById('themeToggle').textContent = t ? '☀️' : '🌙';
+  try { localStorage.setItem('theme', t); } catch (e) {}
+};
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab, .panel').forEach(el => el.classList.remove('active'));
+  t.classList.add('active');
+  document.getElementById('panel-' + t.dataset.tab).classList.add('active');
+});
+
+document.getElementById('saveNotes').onclick = () => { if (selectedDate) { getDay(selectedDate).notes = document.getElementById('notesArea').value; save(); renderCalendar(); } };
+document.getElementById('saveGuion').onclick = () => { if (selectedDate) { getDay(selectedDate).guion = document.getElementById('guionArea').value; save(); renderCalendar(); } };
+document.getElementById('addExpense').onclick = () => {
+  if (!selectedDate) return;
+  const desc = document.getElementById('expDesc').value.trim();
+  const amt = +document.getElementById('expAmount').value;
+  const cat = document.getElementById('expCat').value;
+  if (!desc || !amt) return alert('Completa los campos');
+  getDay(selectedDate).expenses.push({ desc, amount: amt, category: cat, id: Date.now() });
+  document.getElementById('expDesc').value = ''; document.getElementById('expAmount').value = '';
+  save(); renderExpenses(); renderCalendar(); updateSummaries();
+};
+document.getElementById('exportCsv').onclick = () => {
+  let csv = 'Fecha,Descripción,Cantidad,Categoría\n';
+  for (const k of Object.keys(data).sort()) (data[k].expenses || []).forEach(ex => {
+    csv += `${k},"${String(ex.desc).replace(/"/g, '""')}",${ex.amount},${ex.category}\n`;
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = 'gastos.csv'; a.click();
+};
+
+// ---------- Inicio ----------
+try {
+  if (localStorage.getItem('theme') === 'light') { document.body.dataset.theme = 'light'; document.getElementById('themeToggle').textContent = '☀️'; }
+} catch (e) {}
+renderCalendar();
+select(new Date());
+</script>
+</body>
+</html>
+

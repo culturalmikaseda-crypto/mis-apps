@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#3b82f6">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Talleres">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="talleres-manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Talleres de Teatro</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root { --bg:#0f1419; --surface:#1a2332; --surface2:#243044; --border:#2d3d52; --text:#e8eef6; --dim:#8b9bb4; --accent:#3b82f6; --ok:#10b981; --warn:#f59e0b; --danger:#ef4444; --radius:12px; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding:12px; }
+.app { max-width:900px; margin:0 auto; }
+header { display:flex; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
+header h1 { font-size:1.3rem; flex:1; }
+h2 { font-size:1.1rem; margin-bottom:10px; }
+h3 { font-size:1rem; margin-bottom:6px; }
+button { background:var(--surface2); color:var(--text); border:1px solid var(--border); padding:10px 14px; border-radius:10px; cursor:pointer; min-height:44px; font-size:0.95rem; }
+button:active { opacity:.8; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button.danger { color:#fca5a5; }
+button.rec { background:var(--danger); border-color:var(--danger); color:#fff; }
+button:disabled { opacity:.5; }
+input, textarea, select { width:100%; background:var(--bg); border:1px solid var(--border); color:var(--text); padding:12px; border-radius:10px; font-size:1rem; margin-bottom:8px; }
+textarea { min-height:220px; font-family:inherit; line-height:1.4; }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px; margin-bottom:12px; }
+.item { display:flex; align-items:center; gap:8px; background:var(--surface2); padding:10px; border-radius:10px; margin-bottom:6px; flex-wrap:wrap; }
+.item .grow { flex:1; min-width:120px; }
+.item small, .hint { color:var(--dim); font-size:0.85rem; }
+.hint { margin-bottom:8px; line-height:1.4; }
+.tabs { display:flex; gap:4px; overflow-x:auto; background:var(--bg); padding:4px; border-radius:10px; margin-bottom:12px; }
+.tab { padding:8px 12px; border-radius:8px; cursor:pointer; white-space:nowrap; font-size:0.85rem; color:var(--dim); }
+.tab.active { background:var(--accent); color:#fff; }
+.panel { display:none; } .panel.active { display:block; }
+.group-card { cursor:pointer; }
+.group-card:hover { border-color:var(--accent); }
+.row { display:flex; gap:8px; flex-wrap:wrap; }
+.row > * { flex:1; }
+.warn { color:var(--warn); font-size:0.9rem; margin-bottom:8px; }
+.ok { color:var(--ok); }
+.fx-stop { background:var(--warn); color:#111; border-color:var(--warn); }
+table { width:100%; border-collapse:collapse; font-size:0.9rem; }
+td, th { padding:8px 6px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+td.chk { text-align:center; }
+#fxPlayer { display:none; }
+@media print { body { background:#fff; color:#000; } header, .no-print { display:none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header id="header"></header>
+  <main id="main"></main>
+</div>
+<audio id="fxPlayer"></audio>
+
+<script>
+// ---------- Datos ----------
+const KEY = 'talleresApp_v1';
+let db = JSON.parse(localStorage.getItem(KEY) || '{"groups":[]}');
+let view = { screen: 'home', gid: null, tab: 'participantes' };
+let idb = null;
+let recorder = null, recChunks = [];
+
+function save() { localStorage.setItem(KEY, JSON.stringify(db)); }
+function uid() { return Math.random().toString(36).slice(2, 9) + Date.now().toString(36); }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function G() { return db.groups.find(g => g.id === view.gid); }
+function toast(msg) { alert(msg); }
+
+// ---------- IndexedDB para audios y efectos ----------
+function openIdb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('talleresMedia', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'id' });
+    r.onsuccess = () => { idb = r.result; res(); };
+    r.onerror = () => rej(r.error);
+  });
+}
+function idbWrite(obj) {
+  return new Promise((res, rej) => { const t = idb.transaction('files', 'readwrite'); t.objectStore('files').put(obj); t.oncomplete = res; t.onerror = () => rej(t.error); });
+}
+function idbRead(id) {
+  return new Promise((res, rej) => { const q = idb.transaction('files').objectStore('files').get(id); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+}
+function idbRemove(id) {
+  return new Promise((res, rej) => { const t = idb.transaction('files', 'readwrite'); t.objectStore('files').delete(id); t.oncomplete = res; t.onerror = () => rej(t.error); });
+}
+
+// ---------- Guion ----------
+// Formato: "PERSONAJE: texto". Líneas que empiezan por ESCENA marcan escenas.
+function parseScript(text) {
+  return (text || '').split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+    if (/^ESCENA/i.test(line)) return { type: 'scene', text: line };
+    const m = line.match(/^([^:]{1,40}):\s*(.*)$/);
+    if (m) return { type: 'line', char: m[1].trim(), text: m[2] };
+    return { type: 'stage', text: line };
+  });
+}
+function characters(g) {
+  const set = new Set();
+  parseScript(g.play.text).forEach(x => { if (x.type === 'line') set.add(x.char); });
+  return [...set];
+}
+function castFor(g, pid) {
+  return characters(g).filter(c => (g.play.cast[c] || []).includes(pid));
+}
+
+// ---------- Pantallas ----------
+function render() {
+  const header = document.getElementById('header');
+  const main = document.getElementById('main');
+  if (view.screen === 'home') {
+    header.innerHTML = `<h1>🎭 Talleres de Teatro</h1>`;
+    main.innerHTML = renderHome();
+  } else {
+    const g = G();
+    if (!g) { view.screen = 'home'; return render(); }
+    header.innerHTML = `<button id="backBtn">← Grupos</button><h1>${esc(g.name)}</h1><button class="danger" id="delGroup">Eliminar</button>`;
+    main.innerHTML = renderGroup(g);
+    bindGroup(g);
+  }
+}
+
+function renderHome() {
+  const list = db.groups.length
+    ? db.groups.map(g => `
+      <div class="card group-card" data-open="${g.id}">
+        <h2>${esc(g.name)}</h2>
+        <small class="hint">${g.participants.length} participantes · ${g.play.title ? esc(g.play.title) : 'Sin obra'}</small>
+      </div>`).join('')
+    : `<p class="hint">Todavía no hay grupos. Crea el primero abajo.</p>`;
+  return `
+    ${list}
+    <div class="card">
+      <h3>Nuevo grupo</h3>
+      <input id="newGroupName" placeholder="Nombre del grupo (p. ej. Taller de adultos martes)">
+      <button class="primary" id="addGroup" style="width:100%">Crear grupo</button>
+    </div>`;
+}
+
+const TABS = [['participantes', 'Participantes'], ['obra', 'Obra'], ['reparto', 'Reparto'], ['audio', 'Audio'], ['efectos', 'Efectos'], ['cuadernillos', 'Cuadernillos']];
+
+function renderGroup(g) {
+  return `
+    <div class="tabs">${TABS.map(([k, n]) => `<div class="tab ${view.tab === k ? 'active' : ''}" data-tab="${k}">${n}</div>`).join('')}</div>
+    <div class="panel ${view.tab === 'participantes' ? 'active' : ''}" id="p-participantes">${panelParticipantes(g)}</div>
+    <div class="panel ${view.tab === 'obra' ? 'active' : ''}" id="p-obra">${panelObra(g)}</div>
+    <div class="panel ${view.tab === 'reparto' ? 'active' : ''}" id="p-reparto">${panelReparto(g)}</div>
+    <div class="panel ${view.tab === 'audio' ? 'active' : ''}" id="p-audio">${panelAudio(g)}</div>
+    <div class="panel ${view.tab === 'efectos' ? 'active' : ''}" id="p-efectos">${panelEfectos(g)}</div>
+    <div class="panel ${view.tab === 'cuadernillos' ? 'active' : ''}" id="p-cuadernillos">${panelCuadernillos(g)}</div>`;
+}
+
+// Participantes
+function panelParticipantes(g) {
+  const rows = g.participants.map(p => `
+    <div class="item">
+      <div class="grow"><strong>${esc(p.name)}</strong><br><small>${esc(p.contact || 'Sin teléfono')}</small></div>
+      <button class="danger" data-delp="${p.id}">✕</button>
+    </div>`).join('') || `<p class="hint">Sin participantes todavía.</p>`;
+  return `
+    <div class="card">
+      <h3>Añadir participante</h3>
+      <input id="pName" placeholder="Nombre y apellidos">
+      <input id="pContact" placeholder="Teléfono para WhatsApp (opcional)" type="tel">
+      <button class="primary" id="addP" style="width:100%">Añadir</button>
+    </div>
+    <div class="card"><h3>${g.participants.length} participantes</h3>${rows}</div>`;
+}
+
+// Obra
+function panelObra(g) {
+  return `
+    <div class="card">
+      <h3>Obra</h3>
+      <input id="playTitle" placeholder="Título de la obra" value="${esc(g.play.title)}">
+      <p class="hint">Escribe una línea por intervención con el formato <b>PERSONAJE: texto</b>. Usa líneas que empiecen por <b>ESCENA</b> para separar escenas. Las acotaciones pueden ir en líneas sin dos puntos.</p>
+      <textarea id="playText" placeholder="ESCENA 1&#10;ANA: ¿Dónde estabas?&#10;LUIS: En casa.">${esc(g.play.text)}</textarea>
+      <button class="primary" id="savePlay" style="width:100%">Guardar obra</button>
+    </div>`;
+}
+
+// Reparto: tabla personaje × participante
+function panelReparto(g) {
+  const chars = characters(g);
+  if (!chars.length) return `<div class="card"><p class="hint">Primero escribe la obra en la pestaña Obra. Los personajes aparecerán aquí.</p></div>`;
+  if (!g.participants.length) return `<div class="card"><p class="hint">Primero añade participantes.</p></div>`;
+  const head = g.participants.map(p => `<th>${esc(p.name.split(' ')[0])}</th>`).join('');
+  const body = chars.map(c => `
+    <tr>
+      <td><strong>${esc(c)}</strong></td>
+      ${g.participants.map(p => `<td class="chk"><input type="checkbox" data-cast="${esc(c)}" data-pid="${p.id}" ${(g.play.cast[c] || []).includes(p.id) ? 'checked' : ''}></td>`).join('')}
+    </tr>`).join('');
+  const unassigned = chars.filter(c => !(g.play.cast[c] || []).length);
+  return `
+    <div class="card">
+      <p class="hint">Marca quién interpreta cada personaje. Un personaje puede tener varias personas (coro o doblaje).</p>
+      ${unassigned.length ? `<p class="warn">Sin asignar: ${unassigned.map(esc).join(', ')}</p>` : `<p class="ok">Todos los personajes tienen intérprete.</p>`}
+      <div style="overflow-x:auto"><table><thead><tr><th>Personaje</th>${head}</tr></thead><tbody>${body}</tbody></table></div>
+    </div>`;
+}
+
+// Audio de la sesión
+function panelAudio(g) {
+  const items = (g.audios || []).map(a => `
+    <div class="item">
+      <div class="grow"><strong>${esc(a.name)}</strong><br><small>${esc(a.date)}</small></div>
+      <audio controls data-aid="${a.id}" style="max-width:100%"></audio>
+      <button class="danger" data-dela="${a.id}">✕</button>
+    </div>`).join('') || `<p class="hint">Sin grabaciones todavía.</p>`;
+  return `
+    <div class="card">
+      <h3>Grabar sesión</h3>
+      <p class="hint">Graba desde el móvil durante el ensayo para que quien aprende escuchando pueda repasar. Ten en cuenta que hay que pedir permiso para el micrófono y avisar a las personas que participan.</p>
+      <button class="rec" id="recBtn" style="width:100%">⏺ Grabar</button>
+    </div>
+    <div class="card"><h3>Grabaciones</h3>${items}</div>`;
+}
+
+// Efectos de sonido
+function panelEfectos(g) {
+  const items = (g.fx || []).map(f => `
+    <div class="item">
+      <div class="grow"><strong>${esc(f.name)}</strong><br><small>${esc(f.cue || 'Sin escena asignada')}</small></div>
+      <button class="primary" data-playfx="${f.id}">▶</button>
+      <button class="fx-stop" data-stopfx="1">■</button>
+      <button class="danger" data-delfx="${f.id}">✕</button>
+    </div>`).join('') || `<p class="hint">Sin efectos todavía.</p>`;
+  return `
+    <div class="card">
+      <h3>Añadir efectos</h3>
+      <p class="hint">Sube archivos de sonido (mp3, wav, m4a). Después podrás dispararlos con ▶ en la función. Para la función, un segundo móvil o un altavoz con el ordenador suele dar mejor resultado.</p>
+      <input id="fxFile" type="file" accept="audio/*" multiple>
+      <input id="fxCue" placeholder="Escena o momento (p. ej. Escena 3, tormenta)">
+      <button class="primary" id="addFx" style="width:100%">Subir efecto</button>
+    </div>
+    <div class="card"><h3>Efectos del grupo</h3>${items}</div>`;
+}
+
+// Cuadernillos
+function panelCuadernillos(g) {
+  if (!g.participants.length) return `<div class="card"><p class="hint">Añade participantes para generar cuadernillos.</p></div>`;
+  const rows = g.participants.map(p => {
+    const n = castFor(g, p.id).length;
+    return `
+      <div class="item">
+        <div class="grow"><strong>${esc(p.name)}</strong><br><small>${n ? n + ' personaje(s)' : '<span class="warn">Sin personajes asignados</span>'}</small></div>
+        <button class="primary" data-pdf="${p.id}" ${n ? '' : 'disabled'}>PDF / compartir</button>
+        <button data-print="${p.id}" ${n ? '' : 'disabled'}>Imprimir</button>
+      </div>`;
+  }).join('');
+  return `
+    <div class="card">
+      <p class="hint">Cada cuadernillo incluye solo las intervenciones de su intérprete, con la frase anterior como pie. Se comparte por WhatsApp desde el botón de compartir del móvil, o se imprime.</p>
+      ${rows}
+    </div>`;
+}
+
+// ---------- Eventos ----------
+function bindGroup(g) {
+  document.getElementById('backBtn').onclick = () => { view.screen = 'home'; render(); };
+  document.getElementById('delGroup').onclick = async () => {
+    if (!confirm('¿Eliminar el grupo y todos sus audios y efectos?')) return;
+    for (const a of g.audios || []) await idbRemove(a.id);
+    for (const f of g.fx || []) await idbRemove(f.id);
+    db.groups = db.groups.filter(x => x.id !== g.id); save();
+    view.screen = 'home'; render();
+  };
+  document.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => { view.tab = t.dataset.tab; render(); });
+
+  // Participantes
+  const addP = document.getElementById('addP');
+  if (addP) addP.onclick = () => {
+    const name = document.getElementById('pName').value.trim();
+    if (!name) return toast('Escribe un nombre');
+    g.participants.push({ id: uid(), name, contact: document.getElementById('pContact').value.trim() });
+    save(); render();
+  };
+  document.querySelectorAll('[data-delp]').forEach(b => b.onclick = () => {
+    if (!confirm('¿Quitar a esta persona del grupo?')) return;
+    const pid = b.dataset.delp;
+    g.participants = g.participants.filter(p => p.id !== pid);
+    for (const c in g.play.cast) g.play.cast[c] = g.play.cast[c].filter(x => x !== pid);
+    save(); render();
+  });
+
+  // Obra
+  const savePlay = document.getElementById('savePlay');
+  if (savePlay) savePlay.onclick = () => {
+    g.play.title = document.getElementById('playTitle').value.trim();
+    g.play.text = document.getElementById('playText').value;
+    save(); toast('Obra guardada'); render();
+  };
+
+  // Reparto
+  document.querySelectorAll('[data-cast]').forEach(cb => cb.onchange = () => {
+    const c = cb.dataset.cast, pid = cb.dataset.pid;
+    g.play.cast[c] = g.play.cast[c] || [];
+    if (cb.checked) { if (!g.play.cast[c].includes(pid)) g.play.cast[c].push(pid); }
+    else g.play.cast[c] = g.play.cast[c].filter(x => x !== pid);
+    save(); render();
+  });
+
+  // Audio
+  const recBtn = document.getElementById('recBtn');
+  if (recBtn) recBtn.onclick = () => recorder ? stopRec(g) : startRec(recBtn);
+  (g.audios || []).forEach(a => {
+    const el = document.querySelector(`audio[data-aid="${a.id}"]`);
+    if (el) idbRead(a.id).then(r => { if (r) el.src = URL.createObjectURL(r.blob); });
+  });
+  document.querySelectorAll('[data-dela]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Borrar esta grabación?')) return;
+    await idbRemove(b.dataset.dela);
+    g.audios = g.audios.filter(a => a.id !== b.dataset.dela); save(); render();
+  });
+
+  // Efectos
+  const addFx = document.getElementById('addFx');
+  if (addFx) addFx.onclick = async () => {
+    const files = [...document.getElementById('fxFile').files];
+    if (!files.length) return toast('Elige al menos un archivo');
+    const cue = document.getElementById('fxCue').value.trim();
+    g.fx = g.fx || [];
+    for (const f of files) {
+      const id = uid();
+      await idbWrite({ id, blob: f });
+      g.fx.push({ id, name: f.name.replace(/\.[^.]+$/, ''), cue });
+    }
+    save(); render();
+  };
+  document.querySelectorAll('[data-playfx]').forEach(b => b.onclick = async () => {
+    const r = await idbRead(b.dataset.playfx);
+    if (!r) return toast('No se encuentra el archivo');
+    const p = document.getElementById('fxPlayer');
+    p.src = URL.createObjectURL(r.blob); p.play();
+  });
+  document.querySelectorAll('[data-stopfx]').forEach(b => b.onclick = () => {
+    const p = document.getElementById('fxPlayer'); p.pause(); p.currentTime = 0;
+  });
+  document.querySelectorAll('[data-delfx]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Borrar este efecto?')) return;
+    await idbRemove(b.dataset.delfx);
+    g.fx = g.fx.filter(f => f.id !== b.dataset.delfx); save(); render();
+  });
+
+  // Cuadernillos
+  document.querySelectorAll('[data-pdf]').forEach(b => b.onclick = () => {
+    const p = g.participants.find(x => x.id === b.dataset.pdf);
+    makePdf(g, p);
+  });
+  document.querySelectorAll('[data-print]').forEach(b => b.onclick = () => {
+    const p = g.participants.find(x => x.id === b.dataset.print);
+    printHtml(buildPrintHtml(g, p));
+  });
+}
+
+// ---------- Grabación ----------
+async function startRec(btn) {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recChunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => recChunks.push(e.data);
+    recorder.onstop = () => stream.getTracks().forEach(t => t.stop());
+    recorder.start();
+    btn.textContent = '■ Parar';
+  } catch (e) {
+    toast('No se pudo acceder al micrófono: ' + e.message);
+  }
+}
+async function stopRec(g) {
+  const rec = recorder; recorder = null;
+  await new Promise(res => { rec.onstop = () => { rec.stream.getTracks().forEach(t => t.stop()); res(); }; rec.stop(); });
+  const blob = new Blob(recChunks, { type: rec.mimeType || 'audio/webm' });
+  const name = prompt('Nombre de la grabación', 'Sesión ' + new Date().toLocaleDateString('es-ES'));
+  if (!name) return render();
+  const id = uid();
+  await idbWrite({ id, blob });
+  g.audios = g.audios || [];
+  g.audios.push({ id, name, date: new Date().toLocaleString('es-ES') });
+  save(); render();
+}
+
+// ---------- Cuadernillos ----------
+function cuadernilloEntries(g, p) {
+  const mine = castFor(g, p.id);
+  const out = []; let prev = '';
+  parseScript(g.play.text).forEach(x => {
+    if (x.type === 'scene') out.push({ type: 'scene', text: x.text });
+    if (x.type === 'line') {
+      if (mine.includes(x.char)) out.push({ type: 'line', cue: prev, char: x.char, text: x.text });
+      prev = `${x.char}: ${x.text}`;
+    }
+    if (x.type === 'stage') prev = x.text;
+  });
+  return out;
+}
+function makePdf(g, p) {
+  if (!window.jspdf) return toast('No se ha podido cargar el generador de PDF. Revisa la conexión.');
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = 210, M = 20, maxW = W - M * 2, H = 297;
+  let y = M;
+  const put = (text, size, style, color) => {
+    doc.setFont('helvetica', style || 'normal'); doc.setFontSize(size);
+    if (color) doc.setTextColor(...color); else doc.setTextColor(0, 0, 0);
+    doc.splitTextToSize(text, maxW).forEach(line => {
+      if (y > H - M) { doc.addPage(); y = M; }
+      doc.text(line, M, y); y += size * 0.5;
+    });
+    y += 2;
+  };
+  put(g.play.title || 'Obra', 16, 'bold');
+  put('Cuadernillo de ' + p.name, 12, 'normal', [60, 60, 60]);
+  y += 4;
+  cuadernilloEntries(g, p).forEach(e => {
+    if (e.type === 'scene') { y += 3; put(e.text, 12, 'bold'); return; }
+    if (e.cue) put('Pie: ' + e.cue, 9, 'italic', [110, 110, 110]);
+    put(e.char + ': ' + e.text, 11, 'normal');
+    y += 2;
+  });
+  const fileName = `${p.name.replace(/[^\p{L}\p{N} ]/gu, '').trim() || 'cuadernillo'}.pdf`;
+  const file = new File([doc.output('blob')], fileName, { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: fileName }).catch(() => {});
+  } else {
+    doc.save(fileName);
+  }
+}
+function buildPrintHtml(g, p) {
+  const rows = cuadernilloEntries(g, p).map(e => {
+    if (e.type === 'scene') return `<h3 style="margin-top:18px">${esc(e.text)}</h3>`;
+    return `${e.cue ? `<p style="color:#666;font-style:italic;font-size:12px;margin:8px 0 2px">Pie: ${esc(e.cue)}</p>` : ''}<p style="margin:0 0 6px"><b>${esc(e.char)}:</b> ${esc(e.text)}</p>`;
+  }).join('');
+  return `<h2>${esc(g.play.title || 'Obra')}</h2><p>Cuadernillo de <b>${esc(p.name)}</b></p><hr>${rows}`;
+}
+function printHtml(html) {
+  const w = window.open('', '_blank');
+  if (!w) return toast('El navegador ha bloqueado la ventana. Permite ventanas emergentes.');
+  w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Cuadernillo</title><style>body{font-family:Arial,sans-serif;max-width:700px;margin:24px auto;padding:0 16px;color:#000} h2,h3{margin:0 0 6px}</style></head><body>${html}</body></html>`);
+  w.document.close(); w.focus(); w.print();
+}
+
+// ---------- Inicio ----------
+document.addEventListener('click', e => {
+  const open = e.target.closest('[data-open]');
+  if (open) { view = { screen: 'group', gid: open.dataset.open, tab: 'participantes' }; render(); return; }
+  if (e.target.id === 'addGroup') {
+    const name = document.getElementById('newGroupName').value.trim();
+    if (!name) return toast('Escribe un nombre para el grupo');
+    const g = { id: uid(), name, participants: [], play: { title: '', text: '', cast: {} }, audios: [], fx: [] };
+    db.groups.push(g); save();
+    view = { screen: 'group', gid: g.id, tab: 'participantes' }; render();
+  }
+});
+
+openIdb().then(render).catch(() => { render(); toast('No se pudo abrir el almacenamiento de audio en este navegador.'); });
+</script>
+</body>
+</html>
+
